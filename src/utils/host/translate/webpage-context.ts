@@ -11,6 +11,10 @@ export interface CachedWebPageContext extends WebPageContext {
 
 let cachedWebPageContext: CachedWebPageContext | null = null
 
+// Concurrent paragraphs share the document snapshot and parsing for their page.
+let pendingWebPageContext: { url: string; promise: Promise<CachedWebPageContext> } | null = null
+let defuddleModule: Promise<typeof import("defuddle/full")> | undefined
+
 function createDefuddleSnapshotDocument() {
   const clonedDoc = document.implementation.createHTMLDocument(document.title)
   clonedDoc.documentElement.innerHTML = document.documentElement.outerHTML
@@ -56,22 +60,24 @@ function prepareMarkdownSource(html: string): string {
   return doc.body.innerHTML
 }
 
-async function extractWebpageContent(): Promise<string> {
+async function extractWebpageContent(url: string): Promise<string> {
+  let snapshot: Document | undefined
   try {
-    const { default: Defuddle, createMarkdownContent } = await import("defuddle/full")
-    const snapshotDoc = createDefuddleSnapshotDocument()
-    const result = new Defuddle(snapshotDoc, {
-      url: window.location.href,
+    snapshot = createDefuddleSnapshotDocument()
+    const { default: Defuddle, createMarkdownContent } = await (defuddleModule ??=
+      import("defuddle/full"))
+    const result = new Defuddle(snapshot, {
+      url,
       useAsync: false,
     }).parse()
 
     if (result.content) {
-      return createMarkdownContent(prepareMarkdownSource(result.content), window.location.href)
+      return createMarkdownContent(prepareMarkdownSource(result.content), url)
     }
   } catch (error) {
     logger.warn("Defuddle parsing failed, falling back to body text:", error)
   }
-  return document.body?.textContent || ""
+  return (snapshot ?? document).body?.textContent || ""
 }
 
 function splitUrlFragment(url: string): [base: string, fragment: string] {
@@ -132,12 +138,36 @@ export async function getOrCreateWebPageContext(): Promise<CachedWebPageContext 
     cachedWebPageContext = { ...cachedWebPageContext, url: currentUrl }
     return cachedWebPageContext
   }
+  if (
+    pendingWebPageContext &&
+    (pendingWebPageContext.url === currentUrl ||
+      isInPageAnchorChange(pendingWebPageContext.url, currentUrl))
+  ) {
+    const context = await pendingWebPageContext.promise
+    return context.url === currentUrl ? context : { ...context, url: currentUrl }
+  }
 
-  cachedWebPageContext = {
-    url: currentUrl,
+  const pending = { url: currentUrl, promise: buildWebPageContext(currentUrl) }
+  pendingWebPageContext = pending
+  try {
+    const context = await pending.promise
+    // A build started for a newer URL meanwhile is the one to keep.
+    if (pendingWebPageContext === pending) {
+      cachedWebPageContext = context
+    }
+    return context
+  } finally {
+    if (pendingWebPageContext === pending) {
+      pendingWebPageContext = null
+    }
+  }
+}
+
+async function buildWebPageContext(url: string): Promise<CachedWebPageContext> {
+  return {
+    url,
     webTitle: getSourceDocumentTitle(),
     webDescription: getDocumentDescription(document),
-    webContent: truncateWebPageContent(await extractWebpageContent()),
+    webContent: truncateWebPageContent(await extractWebpageContent(url)),
   }
-  return cachedWebPageContext
 }

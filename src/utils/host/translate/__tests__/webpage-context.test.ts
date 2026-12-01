@@ -71,6 +71,44 @@ describe("getOrCreateWebPageContext", () => {
     expect(mockDefuddleConstructor).toHaveBeenCalledTimes(1)
   })
 
+  it("builds the context once for callers that arrive while it is being built", async () => {
+    const { getOrCreateWebPageContext } = await loadModule()
+
+    // The first screen of a page starts all of its paragraphs at once.
+    const results = await Promise.all(Array.from({ length: 5 }, () => getOrCreateWebPageContext()))
+
+    expect(mockDefuddleConstructor).toHaveBeenCalledTimes(1)
+    for (const result of results) {
+      expect(result).toBe(results[0])
+    }
+
+    await getOrCreateWebPageContext()
+    expect(mockDefuddleConstructor).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not hand a build for the previous URL to a caller on the new one", async () => {
+    const { getOrCreateWebPageContext } = await loadModule()
+    const first = getOrCreateWebPageContext()
+    document.title = "Next Article Title"
+    document.body.innerHTML = "<main>Next page body</main>"
+    window.history.replaceState({}, "", "/article-2")
+    const second = getOrCreateWebPageContext()
+
+    expect((await first)?.webTitle).toBe("Original Title")
+    expect((await second)?.webTitle).toBe("Next Article Title")
+    expect((await second)?.url).toBe(window.location.href)
+    expect(mockWarn.mock.calls).toEqual([])
+    expect(mockDefuddleConstructor).toHaveBeenCalledTimes(2)
+    expect(mockDefuddleConstructor.mock.calls.map(([doc]) => doc.body.textContent)).toEqual([
+      "Page body",
+      "Next page body",
+    ])
+
+    // The newer build is the one kept.
+    expect(await getOrCreateWebPageContext()).toBe(await second)
+    expect(mockDefuddleConstructor).toHaveBeenCalledTimes(2)
+  })
+
   it("extracts webpage content with Defuddle and converts it to markdown", async () => {
     const { getOrCreateWebPageContext } = await loadModule()
 
@@ -232,5 +270,24 @@ describe("getOrCreateWebPageContext", () => {
       "Defuddle parsing failed, falling back to body text:",
       expect.any(Error),
     )
+  })
+
+  it("falls back to body text when the DOM snapshot cannot be created", async () => {
+    const { getOrCreateWebPageContext } = await loadModule()
+    const failure = new Error("snapshot failed")
+    const createDocument = vi
+      .spyOn(document.implementation, "createHTMLDocument")
+      .mockImplementationOnce(() => {
+        throw failure
+      })
+    try {
+      expect((await getOrCreateWebPageContext())?.webContent).toBe("Page body")
+      expect(mockWarn).toHaveBeenCalledWith(
+        "Defuddle parsing failed, falling back to body text:",
+        failure,
+      )
+    } finally {
+      createDocument.mockRestore()
+    }
   })
 })

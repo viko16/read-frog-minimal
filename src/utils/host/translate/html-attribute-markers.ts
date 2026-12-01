@@ -210,7 +210,10 @@ function parseMarkerAttributes(
  * Extract protected-attribute markers without relying on DOM globals, which are
  * unavailable in a Manifest V3 background service worker.
  */
-export function parseHtmlAttributeMarkers(html: string): HtmlAttributeMarker[] {
+export function parseHtmlAttributeMarkers(
+  html: string,
+  visitSpan?: (contentStart: number, markers: HtmlAttributeMarker[]) => void,
+): HtmlAttributeMarker[] {
   const markers: HtmlAttributeMarker[] = []
   const lowerHtml = toAsciiLowerCase(html)
   let index = 0
@@ -251,7 +254,9 @@ export function parseHtmlAttributeMarkers(html: string): HtmlAttributeMarker[] {
     if (tagEnd === -1) break
 
     const tagName = toAsciiLowerCase(html.slice(tagNameStart, tagNameEnd))
-    markers.push(...parseMarkerAttributes(html, tagNameEnd, tagEnd, tagName))
+    const tagMarkers = parseMarkerAttributes(html, tagNameEnd, tagEnd, tagName)
+    markers.push(...tagMarkers)
+    if (tagName === "span") visitSpan?.(tagEnd + 1, tagMarkers)
 
     index = RAW_TEXT_TAG_NAMES.has(tagName)
       ? findRawTextEnd(html, lowerHtml, tagName, tagEnd + 1)
@@ -259,6 +264,40 @@ export function parseHtmlAttributeMarkers(html: string): HtmlAttributeMarker[] {
   }
 
   return markers
+}
+
+/** HTML code tokens must stay in their span, bound to its marker when present. */
+export function hasIntactHtmlInlineCodeSlots(
+  input: string,
+  output: string,
+  protectedTokens: readonly string[],
+): boolean {
+  const tokens = new Set(protectedTokens)
+  if (tokens.size === 0) return true
+
+  function collectSlots(html: string) {
+    const slots: { token: string; marker: string | undefined }[] = []
+    const tokenAndClosingTag = /(?<token>\{\{\d+\}\})<\/span\s*>/iy
+    parseHtmlAttributeMarkers(html, (start, markers) => {
+      tokenAndClosingTag.lastIndex = start
+      const token = tokenAndClosingTag.exec(html)?.groups?.token
+      if (token && tokens.has(token)) slots.push({ token, marker: markers[0]?.id })
+    })
+    return slots
+  }
+
+  const expected = collectSlots(input)
+  const actual = collectSlots(output)
+  if (expected.length !== tokens.size || actual.length !== expected.length) return false
+
+  const marked = new Map(
+    actual.filter(({ marker }) => marker !== undefined).map(({ marker, token }) => [marker, token]),
+  )
+  const unmarked = actual.filter(({ marker }) => marker === undefined)
+  let index = 0
+  return expected.every(({ token, marker }) =>
+    marker === undefined ? unmarked[index++]?.token === token : marked.get(marker) === token,
+  )
 }
 
 export function hasHtmlAttributeMarkerProtocol(html: string): boolean {

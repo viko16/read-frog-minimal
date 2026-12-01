@@ -16,6 +16,7 @@ import { resolveProviderRefForCapability } from "@/utils/providers/provider-regi
 import { TranslationCancelledError } from "@/utils/request/cancellation"
 import { Sha256Hex } from "../../hash"
 import { sendMessage } from "../../message"
+import { hasIntactHtmlInlineCodeSlots } from "./html-attribute-markers"
 import {
   deleteInMemoryTranslation,
   getInMemoryTranslation,
@@ -183,6 +184,7 @@ export interface TranslateTextOptions {
   // NOT part of the cache hash — cache identity must not vary per session.
   sessionId?: string
   forceRetranslation?: boolean
+  htmlInlineCodeTokens?: readonly string[]
 }
 
 /**
@@ -201,6 +203,7 @@ export async function translateTextCore(options: TranslateTextOptions): Promise<
     preserveLineBreaks = false,
     sessionId,
     forceRetranslation = false,
+    htmlInlineCodeTokens,
   } = options
 
   const preparedText = prepareTranslationText(text)
@@ -230,6 +233,9 @@ export async function translateTextCore(options: TranslateTextOptions): Promise<
 
   // Add extra hash tags for cache differentiation
   hashComponents.push(...extraHashTags)
+  if (htmlInlineCodeTokens?.length) {
+    hashComponents.push("htmlInlineCode", ...htmlInlineCodeTokens)
+  }
 
   // Final gate before dispatch: if the page-translation session that owned
   // this request has ended (or been replaced) while we were preparing it,
@@ -275,6 +281,7 @@ export async function translateTextCore(options: TranslateTextOptions): Promise<
     webSummary: normalizedWebPageContext?.webSummary,
     sessionId,
     forceRetranslation,
+    ...(htmlInlineCodeTokens?.length && { htmlInlineCodeTokens }),
   })
   if (sessionId !== undefined) {
     // Raw result, sentinel included, so a "no translation needed" verdict is
@@ -284,7 +291,9 @@ export async function translateTextCore(options: TranslateTextOptions): Promise<
     if (
       !hasInlineAtomTokens(preparedText) ||
       isNoTranslationSentinel(result) ||
-      auditInlineAtomTokens(preparedText, result).ok
+      (auditInlineAtomTokens(preparedText, result).ok &&
+        (!htmlInlineCodeTokens?.length ||
+          hasIntactHtmlInlineCodeSlots(preparedText, result, htmlInlineCodeTokens)))
     ) {
       storeInMemoryTranslation(hash, result)
     } else {

@@ -3298,12 +3298,12 @@
   {
     "id": "arxiv",
     "matches": ["https://browse.arxiv.org", "https://arxiv.org/html/*"],
+    "atomSelectors.add": ["span.ltx_lstlisting:not(.ltx_listing)"],
     "injectedCss.add": [
       ".ltx_title .read-frog-translated-inline-content, .ltx_title .read-frog-translated-block-content { line-height: 1.5; }"
     ],
     "excludeSelectors.add": [
       ".desktop_header",
-      "[class*='ltx_lst_language_']",
       "div.package-alerts",
       ".ltx_toclist",
       ".ltx_authors",
@@ -3313,6 +3313,7 @@
   {
     "id": "ar5iv",
     "matches": "ar5iv.labs.arxiv.org",
+    "atomSelectors.add": ["span.ltx_lstlisting:not(.ltx_listing)"],
     "excludeSelectors.add": [
       ".ltx_bibliography",
       ".ltx_tag.ltx_tag_item",

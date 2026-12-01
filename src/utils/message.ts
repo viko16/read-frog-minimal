@@ -57,6 +57,7 @@ interface ProtocolMap {
     // (input/selection translation), which are never cancellable.
     sessionId?: string
     forceRetranslation?: boolean
+    htmlInlineCodeTokens?: readonly string[]
   }) => Promise<string>
   // Drain queued/in-flight page-translation requests of one session (#1881).
   // The background composes the scope as `${sender.tab.id}:${sessionId}`, so a

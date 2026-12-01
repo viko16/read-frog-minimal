@@ -2,9 +2,15 @@ import type { TransNode } from "@/types/dom"
 import { MARK_ATTRIBUTES, NOTRANSLATE_CLASS } from "@/utils/constants/dom-labels"
 import {
   assertHtmlAttributeMarkerIntegrity,
+  hasIntactHtmlInlineCodeSlots,
   HTML_ATTRIBUTE_MARKER,
   HtmlAttributeMarkerIntegrityError,
 } from "../html-attribute-markers"
+import {
+  auditInlineAtomTokens,
+  encodeInlineAtomToken,
+  nextFreeInlineAtomIndex,
+} from "../inline-atom-tokens"
 
 export const TRANSLATABLE_ATTRIBUTE_NAMES = new Set([
   "abbr",
@@ -41,6 +47,7 @@ interface ElementAttributeSnapshot {
 export interface ProtectedTranslationHtml {
   comparisonSourceHtml: string
   hasPlaceholders: boolean
+  inlineCodeTokens: string[]
   legacyRequestHtml: string
   normalizeForComparison: (html: string) => string
   requestHtml: string
@@ -199,18 +206,66 @@ function stripUnexpectedAttributes(
   })
 }
 
+/**
+ * Inline code is replaced with deterministic tokens in both request formats.
+ * Restore its original markup only when every token returns intact.
+ */
 export function protectTranslationHtmlAttributes(
   nodes: readonly TransNode[],
   ownerDoc: Document,
+  inlineCodeSelector: string | null = null,
 ): ProtectedTranslationHtml {
   const container = cloneAndCleanNodes(nodes, ownerDoc)
   const sourceHtml = container.innerHTML
   const comparisonSourceHtml = normalizeHtmlForComparison(sourceHtml, ownerDoc)
   const snapshots = new Map<string, ElementAttributeSnapshot>()
-  const legacyContainer = ownerDoc.createElement("template")
-  legacyContainer.innerHTML = sourceHtml
-  const legacyMarkerSnapshots = new Map<string, { value: string }>()
+  const codeByToken = new Map<string, { html: string; tagName: string }>()
+  if (inlineCodeSelector) {
+    const start = nextFreeInlineAtomIndex(sourceHtml)
+    const codeNodes = [...container.content.querySelectorAll(inlineCodeSelector)].filter(
+      (element) =>
+        !element.closest(".ltx_listing") && !element.parentElement?.closest(inlineCodeSelector),
+    )
+    codeNodes.forEach((element, index) => {
+      const token = encodeInlineAtomToken(start + index)
+      codeByToken.set(token, { html: element.innerHTML, tagName: element.localName })
+      element.textContent = token
+    })
+  }
 
+  function restoreInlineCode(root: DocumentFragment) {
+    if (codeByToken.size === 0) return
+    const restored = new Set<string>()
+    for (const element of getAllElements(root)) {
+      if (element.childElementCount !== 0) continue
+      const token = element.textContent ?? ""
+      const code = codeByToken.get(token)
+      if (!code) continue
+      if (restored.has(token) || element.localName !== code.tagName) {
+        throw new Error("Translation changed an inline code placeholder")
+      }
+      element.innerHTML = code.html
+      restored.add(token)
+    }
+    if (restored.size !== codeByToken.size) {
+      throw new Error("Translation lost an inline code placeholder")
+    }
+  }
+
+  const inlineCodeTokens = [...codeByToken.keys()]
+  function assertInlineCodeIntegrity(request: string, response: string) {
+    if (
+      codeByToken.size > 0 &&
+      (!auditInlineAtomTokens(request, response).ok ||
+        !hasIntactHtmlInlineCodeSlots(request, response, inlineCodeTokens))
+    ) {
+      throw new Error("Translation did not preserve inline code placeholders")
+    }
+  }
+
+  const legacyContainer = ownerDoc.createElement("template")
+  legacyContainer.innerHTML = container.innerHTML
+  const legacyMarkerSnapshots = new Map<string, { value: string }>()
   getElementsWithAttribute(legacyContainer.content, HTML_ATTRIBUTE_MARKER).forEach((element) => {
     const markerId = `rf-page-${legacyMarkerSnapshots.size}`
     legacyMarkerSnapshots.set(markerId, {
@@ -231,7 +286,6 @@ export function protectTranslationHtmlAttributes(
     const protectedAttributes = attributes
       .filter((attribute) => !translatableAttributeNames.has(attribute.name.toLowerCase()))
       .map(snapshotAttribute)
-
     if (protectedAttributes.length === 0) return
 
     const markerId = String(snapshots.size)
@@ -267,14 +321,18 @@ export function protectTranslationHtmlAttributes(
   return {
     comparisonSourceHtml,
     hasPlaceholders: snapshots.size > 0,
+    inlineCodeTokens,
     legacyRequestHtml,
     normalizeForComparison: (html) => normalizeHtmlForComparison(html, ownerDoc),
     requestHtml,
     sourceHtml,
     restore(translatedHtml: string): string {
-      if (snapshots.size === 0 || translatedHtml === "") return translatedHtml
+      if (translatedHtml === "" || (snapshots.size === 0 && codeByToken.size === 0)) {
+        return translatedHtml
+      }
 
       assertHtmlAttributeMarkerIntegrity(requestHtml, translatedHtml)
+      assertInlineCodeIntegrity(requestHtml, translatedHtml)
 
       const template = ownerDoc.createElement("template")
       template.innerHTML = translatedHtml
@@ -322,10 +380,12 @@ export function protectTranslationHtmlAttributes(
         }
       })
 
+      restoreInlineCode(template.content)
       return template.innerHTML
     },
     restoreLegacy(translatedHtml: string): string {
       if (translatedHtml === "") return translatedHtml
+      assertInlineCodeIntegrity(legacyRequestHtml, translatedHtml)
 
       const template = ownerDoc.createElement("template")
       template.innerHTML = translatedHtml
@@ -334,6 +394,7 @@ export function protectTranslationHtmlAttributes(
         getElementsWithAttribute(template.content, HTML_ATTRIBUTE_MARKER).forEach((element) =>
           element.removeAttribute(HTML_ATTRIBUTE_MARKER),
         )
+        restoreInlineCode(template.content)
         return template.innerHTML
       }
 
@@ -347,6 +408,7 @@ export function protectTranslationHtmlAttributes(
         element.setAttribute(HTML_ATTRIBUTE_MARKER, snapshot.value)
       })
 
+      restoreInlineCode(template.content)
       return template.innerHTML
     },
   }

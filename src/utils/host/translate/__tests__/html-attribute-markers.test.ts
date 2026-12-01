@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   assertHtmlAttributeMarkerIntegrity,
   hasHtmlAttributeMarkerProtocol,
+  hasIntactHtmlInlineCodeSlots,
   HTML_ATTRIBUTE_MARKER_INTEGRITY_ERROR_CODE,
   HtmlAttributeMarkerIntegrityError,
   isHtmlAttributeMarkerIntegrityError,
@@ -9,6 +10,14 @@ import {
 } from "../html-attribute-markers"
 
 describe("HTML attribute markers", () => {
+  it("ignores literal numeric tokens outside the protected code slots", () => {
+    const input = '<span>{{7}}</span> <span data-rf-attr="0">{{8}}</span>'
+    const output = '示例 {{7}} <span data-rf-attr="0">{{8}}</span>'
+
+    expect(hasIntactHtmlInlineCodeSlots(input, output, ["{{8}}"])).toBe(true)
+    expect(hasIntactHtmlInlineCodeSlots(input, output, ["{{7}}"])).toBe(false)
+  })
+
   it("extracts marker IDs and opening tag names from complete HTML tags", () => {
     const html = [
       `marker text: data-rf-attr="outside"`,

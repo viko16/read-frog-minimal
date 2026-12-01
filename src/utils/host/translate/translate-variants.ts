@@ -76,6 +76,7 @@ async function translateTextUsingPageConfig(
     // Session captured at pipeline entry by the caller; see translateTextForPage.
     sessionId?: string
     forceRetranslation?: boolean
+    htmlInlineCodeTokens?: readonly string[]
   } = {},
 ): Promise<string> {
   const preparedText = prepareTranslationText(text)
@@ -117,12 +118,14 @@ async function translateTextUsingPageConfig(
     preserveLineBreaks: options.preserveLineBreaks,
     sessionId: options.sessionId,
     forceRetranslation: options.forceRetranslation,
+    htmlInlineCodeTokens: options.htmlInlineCodeTokens,
   })
 }
 
 export interface PageTranslationRequestOptions {
   preserveLineBreaks?: boolean
   forceRetranslation?: boolean
+  htmlInlineCodeTokens?: readonly string[]
 }
 
 /**
@@ -153,6 +156,7 @@ export async function translateTextForPage(
     preserveLineBreaks: options?.preserveLineBreaks,
     sessionId,
     forceRetranslation: options?.forceRetranslation,
+    htmlInlineCodeTokens: options?.htmlInlineCodeTokens,
   })
 }
 

@@ -81,4 +81,38 @@ describe("page translation queue formula integrity", () => {
     )
     expect(mocks.cacheDelete.mock.calls).toEqual(cacheable ? [] : [["atom-hash"]])
   })
+
+  it.each([
+    ['<span data-rf-attr="0">{{0}}</span> 和 <span data-rf-attr="1">{{1}}</span>', true],
+    ['<span data-rf-attr="1">{{1}}</span> 和 <span data-rf-attr="0">{{0}}</span>', true],
+    ['<span data-rf-attr="0">{{1}}</span> 和 <span data-rf-attr="1">{{0}}</span>', false],
+    ['<span data-rf-attr="0"></span>{{0}} 和 <span data-rf-attr="1">{{1}}</span>', false],
+    ['<span data-rf-attr="0"><b>{{0}}</b></span> 和 <span data-rf-attr="1">{{1}}</span>', false],
+    ['<span data-rf-attr="0">{{0}}</span> {{0}} 和 <span data-rf-attr="1">{{1}}</span>', false],
+  ])(
+    "caches HTML only when inline code tokens remain in their own slots",
+    async (output, cacheable) => {
+      mocks.executeTranslate.mockResolvedValue(output)
+      const { setUpWebPageTranslationQueue } = await import("../translation-queues")
+      setUpWebPageTranslationQueue()
+      const handler = mocks.onMessage.mock.calls.find(
+        ([name]) => name === "enqueueTranslateRequest",
+      )![1]
+
+      await handler({
+        data: {
+          text: 'Call <span data-rf-attr="0">{{0}}</span> and <span data-rf-attr="1">{{1}}</span>.',
+          langConfig: DEFAULT_CONFIG.language,
+          providerRef: { kind: "local", config: provider },
+          scheduleAt: Date.now(),
+          hash: "html-code-hash",
+          textFormat: "html",
+          htmlInlineCodeTokens: ["{{0}}", "{{1}}"],
+        },
+      })
+
+      expect(mocks.cachePut).toHaveBeenCalledTimes(cacheable ? 1 : 0)
+      expect(mocks.cacheDelete).toHaveBeenCalledTimes(cacheable ? 0 : 1)
+    },
+  )
 })

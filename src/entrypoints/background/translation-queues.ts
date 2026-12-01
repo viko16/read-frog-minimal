@@ -27,6 +27,7 @@ import { Sha256Hex } from "@/utils/hash"
 import { executeTranslate } from "@/utils/host/translate/execute-translate"
 import {
   assertHtmlAttributeMarkerIntegrity,
+  hasIntactHtmlInlineCodeSlots,
   hasHtmlAttributeMarkerProtocol,
   isHtmlAttributeMarkerIntegrityError,
 } from "@/utils/host/translate/html-attribute-markers"
@@ -301,6 +302,7 @@ export function setUpWebPageTranslationQueue(): void {
       webSummary,
       sessionId,
       forceRetranslation = false,
+      htmlInlineCodeTokens,
     } = message.data
     const scope = buildTranslationScopeKey(message.sender, sessionId)
     const validateMarkers = textFormat === "html" && hasHtmlAttributeMarkerProtocol(text)
@@ -353,7 +355,9 @@ export function setUpWebPageTranslationQueue(): void {
     const inlineAtomTokensIntact =
       !hasInlineAtomTokens(text) ||
       isNoTranslationSentinel(result) ||
-      auditInlineAtomTokens(text, result).ok
+      (auditInlineAtomTokens(text, result).ok &&
+        (!htmlInlineCodeTokens?.length ||
+          hasIntactHtmlInlineCodeSlots(text, result, htmlInlineCodeTokens)))
     if (result && !inlineAtomTokensIntact) {
       // A forced retry may have bypassed an earlier cache entry. Retire it so
       // the next attempt can retry instead of resurrecting the superseded result.
